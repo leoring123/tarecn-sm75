@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here.
 
+## [0.1.5] - 2026-12-09
+
+### Changed
+
+- Removed an accidental SSH known-hosts artifact from the index.
+- Aligned all documentation to the public repository and tag `v0.1.5`.
+
 ## [0.1.2] - 2026-12-09
 
 ### Changed
