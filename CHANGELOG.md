@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here.
 
+## [0.1.1] - 2026-12-09
+
+### Changed
+
+- Added author metadata (Qin Yuan, Youbin Zhang) and affiliations to the JOSS
+  paper and `CITATION.cff`.
+- Filled the AI usage disclosure with TARE CN 0.0.27.
+
 ## [0.1.0] - 2026-12-09
 
 ### Added

@@ -11,10 +11,10 @@
 
 - [x] Package installs (`pip install -e ".[dev]"`) and tests pass (`22 passed`)
 - [x] `python demo/quickstart.py` validates 34 shots without GPU or weights
-- [x] Three commits on `main`, tag `v0.1.0`
+- [x] Commits on `main`, tag `v0.1.1`; author metadata and AI disclosure filled
 - [ ] Push to GitHub (requires the author's credentials)
 - [ ] Zenodo DOI
-- [ ] ORCID / author metadata
+- [ ] ORCID for both authors (currently none; JOSS requires one per author at submission)
 
 ## Hard requirements
 
@@ -27,7 +27,7 @@
 - [ ] Public development history ≥ 6 months (see gate above)
 - [ ] Tagged release with a DOI (Zenodo–GitHub integration)
 - [ ] ORCID for every author
-- [ ] Author/affiliation metadata filled in `paper/paper.md`
+- [x] Author/affiliation metadata filled in `paper/paper.md`
 
 ## Evidence of research use (required)
 

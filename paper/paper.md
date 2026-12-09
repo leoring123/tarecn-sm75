@@ -8,12 +8,16 @@ tags:
   - quantization
   - legacy GPUs
 authors:
-  - name: Your Name
-    orcid: 0000-0000-0000-0000
+  - name: Qin Yuan
     affiliation: 1
+    email: 61167448@qq.com
+  - name: Youbin Zhang
+    affiliation: 2
 affiliations:
-  - name: Independent Researcher
+  - name: Changde Branch, China Construction Bank Corporation, Changde, Hunan, China
     index: 1
+  - name: Hunan College for Preschool Education, Changde, Hunan, China
+    index: 2
 date: 9 December 2026
 bibliography: paper.bib
 ---
@@ -115,11 +119,11 @@ constraints or who need a documented baseline for legacy-GPU video generation.
 
 Generative AI assistants were used to draft and refactor parts of the Python
 code, documentation, and this manuscript, and to help prepare figures. All
-AI-assisted output was reviewed, executed, and validated by the human author,
-who made the core design decisions and is responsible for the accuracy and
-licensing of the submission. Tools and versions: [LIST AI TOOL/MODEL AND
-VERSION, AND WHERE USED]. No AI system was used to communicate with editors or
-reviewers.
+AI-assisted output was reviewed, executed, and validated by the human authors,
+who made the core design decisions and are responsible for the accuracy and
+licensing of the submission. Tool and version: TARE CN 0.0.27, used for code
+generation and refactoring, documentation drafting, figure preparation, and
+copy-editing. No AI system was used to communicate with editors or reviewers.
 
 # Acknowledgements
 

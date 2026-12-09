@@ -3,10 +3,13 @@ title: "TARE-CN sm75: Reproducible FL2VA Video Generation on Legacy Turing GPUs"
 message: "If you use this software, please cite the JOSS paper and the archived release DOI."
 type: software
 authors:
-  - family-names: "Your Surname"
-    given-names: "Your Given Name"
-    orcid: "https://orcid.org/0000-0000-0000-0000"
-    affiliation: "Independent Researcher"
+  - family-names: "Yuan"
+    given-names: "Qin"
+    affiliation: "Changde Branch, China Construction Bank Corporation, Changde, Hunan, China"
+    email: "61167448@qq.com"
+  - family-names: "Zhang"
+    given-names: "Youbin"
+    affiliation: "Hunan College for Preschool Education, Changde, Hunan, China"
 repository-code: "https://github.com/YOUR_GITHUB_USERNAME/tarecn-sm75"
 license: MIT
 version: "0.1.0"
