@@ -11,7 +11,9 @@ state/
 tmp/
 cache/
 logs/
+# generated video outputs are local-only; media/ ships the two demo MP4s
 *.mp4
+!media/*.mp4
 *.log
 
 # local ssh known-hosts artifacts
