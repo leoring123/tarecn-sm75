@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented here.
 
+## [0.1.7] - 2026-12-10
+
+### Added
+
+- `media/EP01_liuhen_webui_sm75.mp4` — full 12-shot EP01 (留痕季·清白页)
+  rendered end-to-end through the Tela WebUI on sm_75 (480×864, 44.3s,
+  H.264+AAC, 7.0 MB). All shots are FL2VA (first-frame-to-video) with
+  LoRA turbo 8-step, seed 1489, CRF 18. Tracked via Git LFS.
+
 ## [0.1.6] - 2026-12-09
 
 ### Added
