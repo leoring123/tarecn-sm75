@@ -7,6 +7,15 @@
 > releases visible, and submit after that window. Submitting earlier risks a
 > desk rejection that can only be addressed by resubmission later.
 
+## Local preparation status (2026-12-09)
+
+- [x] Package installs (`pip install -e ".[dev]"`) and tests pass (`22 passed`)
+- [x] `python demo/quickstart.py` validates 34 shots without GPU or weights
+- [x] Three commits on `main`, tag `v0.1.0`
+- [ ] Push to GitHub (requires the author's credentials)
+- [ ] Zenodo DOI
+- [ ] ORCID / author metadata
+
 ## Hard requirements
 
 - [x] OSI-approved license (`LICENSE`, MIT for our code)
