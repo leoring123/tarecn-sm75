@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here.
 
+## [0.1.2] - 2026-12-09
+
+### Changed
+
+- Published the repository at https://github.com/leoring123/tarecn-sm75 and
+  replaced all placeholder URLs.
+
 ## [0.1.1] - 2026-12-09
 
 ### Changed

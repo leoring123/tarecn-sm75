@@ -11,8 +11,8 @@
 
 - [x] Package installs (`pip install -e ".[dev]"`) and tests pass (`22 passed`)
 - [x] `python demo/quickstart.py` validates 34 shots without GPU or weights
-- [x] Commits on `main`, tag `v0.1.1`; author metadata and AI disclosure filled
-- [ ] Push to GitHub (requires the author's credentials)
+- [x] Public repository: https://github.com/leoring123/tarecn-sm75 (tag `v0.1.2`)
+- [x] Author metadata and AI disclosure filled
 - [ ] Zenodo DOI
 - [ ] ORCID for both authors (currently none; JOSS requires one per author at submission)
 

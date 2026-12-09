@@ -1,5 +1,7 @@
 # TARE-CN sm75
 
+**Repository:** <https://github.com/leoring123/tarecn-sm75>
+
 Reproducible **FL2VA** (first-frame + text → video + audio) inference and production
 pipeline for legacy NVIDIA **Turing (sm_75)** GPUs. The stack runs the quantized
 MiniMax-H3 FL2VA model on a single 8 GB RTX 2060 SUPER by combining capability-aware

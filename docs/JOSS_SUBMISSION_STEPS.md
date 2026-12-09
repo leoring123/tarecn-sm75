@@ -1,69 +1,45 @@
 # JOSS submission steps
 
-This document assumes the repository is at `D:\telah3\tarecn-sm75` and that you
-have a GitHub account. Replace `YOUR_GITHUB_USERNAME` below.
+The repository is public at **https://github.com/leoring123/tarecn-sm75** and
+has been pushed with tags up to `v0.1.2`.
 
-## 0. Local status
+## 0. Status
 
 - Branch: `main`
-- Commits: 3 (feature, docs/tests/CI, paper)
-- Tag: `v0.1.0`
+- Tag: `v0.1.2`
 - Tests: `22 passed` (`python -m pytest`)
 - Demo: `python demo/quickstart.py` prints 34 validated shots
 
-## 1. Create the remote repository
+## 1. Enable CI and releases
 
-Web UI: <https://github.com/new> → name `tarecn-sm75`, **Public**, do not
-initialize with a README/LICENSE (the local repository already has them).
+1. GitHub → Actions → confirm the `CI` workflow runs and passes.
+2. Releases → “Draft a new release” → choose tag `v0.1.2` → publish.
+3. Connect the repository to Zenodo (Settings → Integrations → Zenodo), then
+   create a release so Zenodo mints a DOI. Add the DOI badge to `README.md`.
 
-Or with GitHub CLI:
+## 2. Push updates
 
-```bash
-gh auth login
-gh repo create tarecn-sm75 --public --source=. --remote=origin --push
-```
-
-## 2. Push
+The local repository uses an SSH remote over port 443:
 
 ```bash
 cd D:\telah3\tarecn-sm75
-git remote add origin https://github.com/YOUR_GITHUB_USERNAME/tarecn-sm75.git
-git push -u origin main
-git push origin v0.1.0
+git push origin main
+git push origin --tags
 ```
 
-## 3. Enable CI and releases
+## 3. Remaining identity metadata
 
-1. GitHub → Actions → confirm the `CI` workflow runs and passes.
-2. Releases → “Draft a new release” → choose tag `v0.1.0` → publish.
-3. Connect the repository to Zenodo (Settings → Integrations → Zenodo), then
-   create a new release so Zenodo mints a DOI. Add the DOI badge to `README.md`.
+- `paper/paper.md`: author names and affiliations are filled; **ORCID is still
+  missing for both authors**. Register free ORCIDs and add them before JOSS
+  submission.
+- `CITATION.cff`: repository URL and authors are filled; add ORCIDs when available.
+- AI usage disclosure: filled with TARE CN 0.0.27.
 
-## 4. Fill identity metadata
-
-Edit these before submitting:
-
-- `paper/paper.md`: author name, ORCID, affiliation, and the AI usage disclosure
-  tool/version list.
-- `CITATION.cff`: author name, ORCID, repository URL.
-- `README.md`: replace `YOUR_GITHUB_USERNAME` in the clone URL.
-
-## 5. Submit to JOSS
+## 4. Submit to JOSS
 
 1. Go to <https://joss.theoj.org/> → “Submit”.
-2. Provide the repository URL, the tag/DOI (`v0.1.0` / Zenodo DOI), and the paper
+2. Provide the repository URL, the tag/DOI (`v0.1.2` / Zenodo DOI), and the paper
    path `paper/paper.md`.
-3. Confirm the submission meets the pre-review gates, especially the **six-month
-   public history** rule described in `docs/JOSS_CHECKLIST.md`.
-4. Respond to the public review issue. Keep changes in the same repository and
-   push new commits/releases as needed.
-
-## 6. If JOSS is not yet possible
-
-Because the six-month public-history gate cannot be waived, consider:
-
-- **ChinaXiv / arXiv** preprint now (locks priority, no peer review).
-- **ACM TACO** or **Journal of Systems Architecture** for a full systems paper
-  (see the project’s general submission guide).
-- Keep developing the repository publicly in parallel; submit to JOSS after the
-  gate is satisfied.
+3. Confirm the pre-review gates, especially the **six-month public history**
+   rule in `docs/JOSS_CHECKLIST.md`.
+4. Respond to the public review issue; push fixes to the same repository.

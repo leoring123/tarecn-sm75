@@ -15,7 +15,7 @@ The Python tooling runs on any OS, but the sm_75 engine build is Windows-only
 ## 1. Install the Python package
 
 ```bash
-git clone https://github.com/YOUR_GITHUB_USERNAME/tarecn-sm75.git
+git clone https://github.com/leoring123/tarecn-sm75.git
 cd tarecn-sm75
 python -m pip install -e ".[dev]"
 pytest
