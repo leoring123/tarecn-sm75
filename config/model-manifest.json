@@ -1,0 +1,106 @@
+[
+  {
+    "id": "ref2va_int4",
+    "repo_id": "sfumato-ai/MiniMax-H3-INT4",
+    "remote_path": "dit/minimax-h3-ref2va-int4.safetensors",
+    "local_path": "models/diffusion_models/minimax-h3-ref2va-int4.safetensors",
+    "required": true,
+    "purpose": "ref2va"
+  },
+  {
+    "id": "fl2va_int4",
+    "repo_id": "sfumato-ai/MiniMax-H3-INT4",
+    "remote_path": "dit/minimax-h3-fl2va-int4.safetensors",
+    "local_path": "models/diffusion_models/minimax-h3-fl2va-int4.safetensors",
+    "required": true,
+    "purpose": "fl2va"
+  },
+  {
+    "id": "image_int4",
+    "repo_id": "sfumato-ai/MiniMax-H3-INT4",
+    "remote_path": "dit/minimax-h3-image-int4.safetensors",
+    "local_path": "models/diffusion_models/minimax-h3-image-int4.safetensors",
+    "required": true,
+    "purpose": "h3-image"
+  },
+  {
+    "id": "calibration_act",
+    "repo_id": "sfumato-ai/MiniMax-H3-INT4",
+    "remote_path": "calibration/h3-act-scales.safetensors",
+    "local_path": "models/calibration/h3-act-scales.safetensors",
+    "required": true,
+    "purpose": "quantization"
+  },
+  {
+    "id": "calibration_image_act",
+    "repo_id": "sfumato-ai/MiniMax-H3-INT4",
+    "remote_path": "calibration/h3-image-act-scales.safetensors",
+    "local_path": "models/calibration/h3-image-act-scales.safetensors",
+    "required": true,
+    "purpose": "quantization"
+  },
+  {
+    "id": "qwen3vl_int8",
+    "repo_id": "Comfy-Org/MiniMax-H3",
+    "remote_path": "text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+    "local_path": "models/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+    "required": true,
+    "purpose": "text_encoder"
+  },
+  {
+    "id": "video_vae_fp16",
+    "repo_id": "Comfy-Org/MiniMax-H3",
+    "remote_path": "vae/minimax_h3_video_vae_fp16.safetensors",
+    "local_path": "models/vae/minimax_h3_video_vae_fp16.safetensors",
+    "required": true,
+    "purpose": "video_vae"
+  },
+  {
+    "id": "video_vae_int8",
+    "repo_id": "Comfy-Org/MiniMax-H3",
+    "remote_path": "vae/minimax_h3_video_vae_int8_convrot.safetensors",
+    "local_path": "models/vae/minimax_h3_video_vae_int8_convrot.safetensors",
+    "required": true,
+    "purpose": "video_vae"
+  },
+  {
+    "id": "audio_vae_fp32",
+    "repo_id": "Comfy-Org/MiniMax-H3",
+    "remote_path": "vae/minimax_h3_audio_vae_fp32.safetensors",
+    "local_path": "models/vae/minimax_h3_audio_vae_fp32.safetensors",
+    "required": true,
+    "purpose": "audio_vae"
+  },
+  {
+    "id": "ostris_image_vae",
+    "repo_id": "ostris/ostris_h3_image_vae",
+    "remote_path": "ostris_h3_image_vae_fp16.safetensors",
+    "local_path": "models/vae/ostris_h3_image_vae_fp16.safetensors",
+    "required": true,
+    "purpose": "image_vae"
+  },
+  {
+    "id": "fl2va_int8_base",
+    "repo_id": "Comfy-Org/MiniMax-H3",
+    "remote_path": "diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+    "local_path": "models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+    "required": false,
+    "purpose": "pi_h3_base"
+  },
+  {
+    "id": "turbo_8step_lora",
+    "repo_id": "Comfy-Org/MiniMax-H3",
+    "remote_path": "loras/minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors",
+    "local_path": "models/loras/minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors",
+    "required": false,
+    "purpose": "turbo"
+  },
+  {
+    "id": "pi_h3_4step",
+    "repo_id": "Lakonik/pi-H3",
+    "remote_path": "pi_h3_4step_dwd_adapter_int8_convrot.safetensors",
+    "local_path": "models/loras/pi_h3_4step_dwd_adapter_int8_convrot.safetensors",
+    "required": false,
+    "purpose": "pi_h3_dwd"
+  }
+]

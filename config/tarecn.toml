@@ -1,0 +1,7 @@
+[general]
+backend = "cli"
+vram_budget = "8gb"
+
+[server]
+host = "127.0.0.1"
+port = 8765

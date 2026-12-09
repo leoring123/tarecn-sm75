@@ -1,0 +1,18 @@
+{
+  "h3image": {
+    "role": "character/scene asset lock",
+    "template": "锁定{角色}的外观与{场景}的固定机位视角，保持一致性，{风格}，{光照}，电影级。"
+  },
+  "ref2va": {
+    "role": "reference-to-video (keyframe to motion)",
+    "template": "以{参考帧}为首帧，让{角色}完成{动作}，{镜头}，{风格}。"
+  },
+  "fl2va": {
+    "role": "first-last to video (transition)",
+    "template": "从{首帧}过渡到{尾帧}，保持{角色}一致，平滑运镜，{风格}。"
+  },
+  "pi_h3": {
+    "role": "person-in-H3 continuity",
+    "template": "保持{角色}的身份与外观，{动作}在{场景}中，{镜头}，{风格}。"
+  }
+}

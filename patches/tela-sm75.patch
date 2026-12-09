@@ -1,0 +1,799 @@
+diff --git a/native/CMakeLists.txt b/native/CMakeLists.txt
+index 978ac20..3770393 100644
+--- a/native/CMakeLists.txt
++++ b/native/CMakeLists.txt
+@@ -18,6 +18,7 @@ endif()
+ project(h3 LANGUAGES CXX CUDA)
+ 
+ option(H3_TESTS "Build the tests" ON)
++option(H3_BENCH "Build the NVML benchmark tool" OFF)
+ option(H3_WARNINGS_AS_ERRORS "Treat compiler warnings as errors on h3 targets" OFF)
+ 
+ set(CMAKE_CXX_STANDARD 20)
+@@ -315,7 +316,7 @@ endif()
+ add_executable(h3-validate apps/validate/main.cpp)
+ set(_h3_apps h3-cli h3-validate)
+ 
+-if(TARGET CUDA::nvml)
++if(TARGET CUDA::nvml AND H3_BENCH)
+   add_executable(h3-bench apps/bench/main.cpp)
+   target_link_libraries(h3-bench PRIVATE CUDA::nvml)
+   file(GLOB_RECURSE h3_vendored CONFIGURE_DEPENDS RELATIVE ${PROJECT_SOURCE_DIR}
+diff --git a/native/src/kernels/attn/common/ptx.cuh b/native/src/kernels/attn/common/ptx.cuh
+index 45c3a40..9dd03d5 100644
+--- a/native/src/kernels/attn/common/ptx.cuh
++++ b/native/src/kernels/attn/common/ptx.cuh
+@@ -19,15 +19,35 @@ __device__ __forceinline__ std::uint32_t to_smem(const void* p) {
+ 
+ using h3::l2::cp_async16;
+ 
++#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800
++#define H3_ATTN_SM75 1
++#else
++#define H3_ATTN_SM75 0
++#endif
++
+ __device__ __forceinline__ void cp_async16_z(std::uint32_t dst, const void* src, int src_bytes) {
++#if H3_ATTN_SM75
++  if (src_bytes > 0) {
++    const uint4 v = *reinterpret_cast<const uint4*>(src);
++    asm volatile("st.shared.v4.u32 [%0], {%1, %2, %3, %4};" ::"r"(dst),
++                 "r"(v.x), "r"(v.y), "r"(v.z), "r"(v.w));
++  }
++#else
+   asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;" ::"r"(dst), "l"(src), "r"(src_bytes));
++#endif
+ }
+ 
+-__device__ __forceinline__ void cp_commit() { asm volatile("cp.async.commit_group;"); }
++__device__ __forceinline__ void cp_commit() {
++#if !H3_ATTN_SM75
++  asm volatile("cp.async.commit_group;");
++#endif
++}
+ 
+ template <int N>
+ __device__ __forceinline__ void cp_wait() {
++#if !H3_ATTN_SM75
+   asm volatile("cp.async.wait_group %0;" ::"n"(N));
++#endif
+ }
+ 
+ __device__ __forceinline__ void ldsm4(std::uint32_t (&r)[4], std::uint32_t addr) {
+@@ -42,42 +62,131 @@ __device__ __forceinline__ void ldsm4_t(std::uint32_t (&r)[4], std::uint32_t add
+                : "r"(addr));
+ }
+ 
++__device__ __forceinline__ void mma_s8_m8n8k16(int (&d)[2], std::uint32_t a, std::uint32_t b, bool sat) {
++  if (sat) {
++    asm("mma.sync.aligned.m8n8k16.row.col.satfinite.s32.s8.s8.s32 {%0,%1}, {%2}, {%3}, {%0,%1};"
++        : "+r"(d[0]), "+r"(d[1])
++        : "r"(a), "r"(b));
++  } else {
++    asm("mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 {%0,%1}, {%2}, {%3}, {%0,%1};"
++        : "+r"(d[0]), "+r"(d[1])
++        : "r"(a), "r"(b));
++  }
++}
++
++__device__ __forceinline__ void mma_u8s8_m8n8k16(int (&d)[2], std::uint32_t a, std::uint32_t b, bool sat) {
++  if (sat) {
++    asm("mma.sync.aligned.m8n8k16.row.col.satfinite.s32.u8.s8.s32 {%0,%1}, {%2}, {%3}, {%0,%1};"
++        : "+r"(d[0]), "+r"(d[1])
++        : "r"(a), "r"(b));
++  } else {
++    asm("mma.sync.aligned.m8n8k16.row.col.s32.u8.s8.s32 {%0,%1}, {%2}, {%3}, {%0,%1};"
++        : "+r"(d[0]), "+r"(d[1])
++        : "r"(a), "r"(b));
++  }
++}
++
++template <bool Unsigned, bool Sat>
++__device__ __forceinline__ void mma_s8_k32(int (&d)[4], const std::uint32_t (&a)[4], std::uint32_t b0,
++                                           std::uint32_t b1) {
++#if H3_ATTN_SM75
++  std::uint32_t lo[2] = {a[0], a[2]}, hi[2] = {a[1], a[3]};
++  std::uint32_t b[2] = {b0, b1};
++  for (int mb = 0; mb < 2; ++mb) {
++    int* dq = d + 2 * mb;
++    int& d0 = dq[0];
++    int& d1 = dq[1];
++    int dd[2] = {d0, d1};
++    for (int kb = 0; kb < 2; ++kb) {
++      if constexpr (Unsigned) {
++        mma_u8s8_m8n8k16(dd, mb == 0 ? lo[kb] : hi[kb], b[kb], Sat);
++      } else {
++        mma_s8_m8n8k16(dd, mb == 0 ? lo[kb] : hi[kb], b[kb], Sat);
++      }
++    }
++    d0 = dd[0];
++    d1 = dd[1];
++  }
++#else
++  if constexpr (Unsigned) {
++    if constexpr (Sat) {
++      asm("mma.sync.aligned.m16n8k32.row.col.satfinite.s32.u8.s8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
++          : "+r"(d[0]), "+r"(d[1]), "+r"(d[2]), "+r"(d[3])
++          : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
++    } else {
++      asm("mma.sync.aligned.m16n8k32.row.col.s32.u8.s8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
++          : "+r"(d[0]), "+r"(d[1]), "+r"(d[2]), "+r"(d[3])
++          : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
++    }
++  } else {
++    if constexpr (Sat) {
++      asm("mma.sync.aligned.m16n8k32.row.col.satfinite.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
++          : "+r"(d[0]), "+r"(d[1]), "+r"(d[2]), "+r"(d[3])
++          : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
++    } else {
++      asm("mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
++          : "+r"(d[0]), "+r"(d[1]), "+r"(d[2]), "+r"(d[3])
++          : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
++    }
++  }
++#endif
++}
++
+ __device__ __forceinline__ void mma_s8(int (&d)[4], const std::uint32_t (&a)[4], std::uint32_t b0, std::uint32_t b1) {
+-  asm("mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
+-      : "+r"(d[0]), "+r"(d[1]), "+r"(d[2]), "+r"(d[3])
+-      : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
++  mma_s8_k32<false, false>(d, a, b0, b1);
+ }
+ 
+ __device__ __forceinline__ void mma_s8_sat(std::int32_t (&d)[4], const std::uint32_t (&a)[4], std::uint32_t b0,
+                                            std::uint32_t b1) {
+-  asm("mma.sync.aligned.m16n8k32.row.col.satfinite.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
+-      : "+r"(d[0]), "+r"(d[1]), "+r"(d[2]), "+r"(d[3])
+-      : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
++  mma_s8_k32<false, true>(d, a, b0, b1);
+ }
+ 
+ __device__ __forceinline__ void mma_u8s8(int (&d)[4], const std::uint32_t (&a)[4], std::uint32_t b0, std::uint32_t b1) {
+-  asm("mma.sync.aligned.m16n8k32.row.col.s32.u8.s8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
+-      : "+r"(d[0]), "+r"(d[1]), "+r"(d[2]), "+r"(d[3])
+-      : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
++  mma_s8_k32<true, false>(d, a, b0, b1);
+ }
+ 
+ __device__ __forceinline__ void mma_u8s8_sat(std::int32_t (&d)[4], const std::uint32_t (&a)[4], std::uint32_t b0,
+                                              std::uint32_t b1) {
+-  asm("mma.sync.aligned.m16n8k32.row.col.satfinite.s32.u8.s8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
+-      : "+r"(d[0]), "+r"(d[1]), "+r"(d[2]), "+r"(d[3])
+-      : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
++  mma_s8_k32<true, true>(d, a, b0, b1);
+ }
+ 
+ __device__ __forceinline__ void mma_f16(float (&d)[4], const std::uint32_t (&a)[4], std::uint32_t b0, std::uint32_t b1) {
++#if H3_ATTN_SM75
++  asm("mma.sync.aligned.m16n8k8.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5}, {%6}, {%0,%1,%2,%3};"
++      : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3])
++      : "r"(a[0]), "r"(a[1]), "r"(b0));
++  asm("mma.sync.aligned.m16n8k8.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5}, {%6}, {%0,%1,%2,%3};"
++      : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3])
++      : "r"(a[2]), "r"(a[3]), "r"(b1));
++#else
+   asm("mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
+       : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3])
+       : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
++#endif
++}
++
++__device__ __forceinline__ std::uint32_t bf16x2_to_f16x2(std::uint32_t v) {
++  float lo = __uint_as_float((v & 0xFFFFu) << 16);
++  float hi = __uint_as_float(v & 0xFFFF0000u);
++  lo = fminf(fmaxf(lo, -65504.f), 65504.f);
++  hi = fminf(fmaxf(hi, -65504.f), 65504.f);
++  const __half2 h = __floats2half2_rn(lo, hi);
++  return *reinterpret_cast<const std::uint32_t*>(&h);
+ }
+ 
+ __device__ __forceinline__ void mma_bf16(float (&d)[4], const std::uint32_t (&a)[4], std::uint32_t b0, std::uint32_t b1) {
++#if H3_ATTN_SM75
++  asm("mma.sync.aligned.m16n8k8.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5}, {%6}, {%0,%1,%2,%3};"
++      : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3])
++      : "r"(bf16x2_to_f16x2(a[0])), "r"(bf16x2_to_f16x2(a[1])), "r"(bf16x2_to_f16x2(b0)));
++  asm("mma.sync.aligned.m16n8k8.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5}, {%6}, {%0,%1,%2,%3};"
++      : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3])
++      : "r"(bf16x2_to_f16x2(a[2])), "r"(bf16x2_to_f16x2(a[3])), "r"(bf16x2_to_f16x2(b1)));
++#else
+   asm("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
+       : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3])
+       : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
++#endif
+ }
+ 
+ __device__ __forceinline__ void mma_e4m3_f16(std::uint32_t (&d)[2], const std::uint32_t (&a)[4], std::uint32_t b0,
+diff --git a/native/src/kernels/attn/spark/layout.cuh b/native/src/kernels/attn/spark/layout.cuh
+index 06487b4..e4ef4b5 100644
+--- a/native/src/kernels/attn/spark/layout.cuh
++++ b/native/src/kernels/attn/spark/layout.cuh
+@@ -89,12 +89,22 @@ __device__ __forceinline__ void tile_qk(const std::int8_t* k_tile, const uint32_
+ }
+ 
+ __device__ __forceinline__ void copy_async16_cached(void* dst, const void* src) {
++#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+   asm volatile("cp.async.ca.shared.global [%0], [%1], 16;" ::"r"(uint32_t(__cvta_generic_to_shared(dst))), "l"(src));
++#else
++  *reinterpret_cast<uint4*>(dst) = *reinterpret_cast<const uint4*>(src);
++#endif
++}
++__device__ __forceinline__ void commit_copies() {
++#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
++  asm volatile("cp.async.commit_group;");
++#endif
+ }
+-__device__ __forceinline__ void commit_copies() { asm volatile("cp.async.commit_group;"); }
+ template <int N>
+ __device__ __forceinline__ void wait_copies() {
++#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+   asm volatile("cp.async.wait_group %0;" ::"n"(N));
++#endif
+ }
+ 
+ struct SummaryScratch {
+diff --git a/native/src/kernels/common/l2.cuh b/native/src/kernels/common/l2.cuh
+index f1462f5..8386a04 100644
+--- a/native/src/kernels/common/l2.cuh
++++ b/native/src/kernels/common/l2.cuh
+@@ -166,7 +166,13 @@ __device__ __forceinline__ void st8(void* ptr, uint2 v, std::uint64_t pol) {
+ }
+ 
+ __device__ __forceinline__ void cp_async16(std::uint32_t dst, const void* gmem) {
++#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+   asm volatile("cp.async.cg.shared.global [%0], [%1], 16;" ::"r"(dst), "l"(gmem));
++#else
++  const uint4 v = *reinterpret_cast<const uint4*>(gmem);
++  asm volatile("st.shared.v4.u32 [%0], {%1, %2, %3, %4};" ::"r"(dst),
++               "r"(v.x), "r"(v.y), "r"(v.z), "r"(v.w));
++#endif
+ }
+ 
+ template <Evict E>
+diff --git a/native/src/kernels/common/launch.cuh b/native/src/kernels/common/launch.cuh
+index 1a14327..c34ff1f 100644
+--- a/native/src/kernels/common/launch.cuh
++++ b/native/src/kernels/common/launch.cuh
+@@ -6,6 +6,7 @@
+ 
+ #include <array>
+ #include <atomic>
++#include <cstdio>
+ 
+ namespace h3::kernels {
+ 
+@@ -21,6 +22,14 @@ inline int configure_smem(int dyn_bytes) {
+                                       cudaSharedmemCarveoutMaxShared));
+     }
+     if (dyn_bytes > 0) {
++      int limit = 0;
++      cudaDeviceGetAttribute(&limit, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev);
++      if (dyn_bytes > limit) {
++        const char* kname = "?";
++        cudaFuncGetName(&kname, reinterpret_cast<const void*>(Kernel));
++        std::fprintf(stderr, "tela: smem request %d B exceeds device optin limit %d B (kernel=%s)\n",
++                     dyn_bytes, limit, kname ? kname : "?");
++      }
+       CUDA_CHECK(cudaFuncSetAttribute(Kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, dyn_bytes));
+     }
+     if (dev >= 0 && dev < 64) {
+diff --git a/native/src/kernels/conv/convolve.cu b/native/src/kernels/conv/convolve.cu
+index e0f45e0..4d4913b 100644
+--- a/native/src/kernels/conv/convolve.cu
++++ b/native/src/kernels/conv/convolve.cu
+@@ -34,6 +34,22 @@ int device_sms() {
+   return sms;
+ }
+ 
++// Turing (sm_75) allows at most 64 KiB of opt-in dynamic shared memory per block;
++// the 128x256 / 256x128 tiles need 72 KiB or more there and must fall back.
++int device_cc_major() {
++  static std::atomic<int> cached[16]{};
++  int dev = 0;
++  CUDA_CHECK(cudaGetDevice(&dev));
++  if (dev >= 0 && dev < 16) {
++    const int major = cached[dev].load(std::memory_order_relaxed);
++    if (major > 0) return major;
++  }
++  int major = 0;
++  CUDA_CHECK(cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev));
++  if (dev >= 0 && dev < 16) cached[dev].store(major, std::memory_order_relaxed);
++  return major;
++}
++
+ template <Format format, bool Fp16Acc = false>
+ struct Operands;
+ 
+@@ -336,6 +352,7 @@ void dispatch(const Input& x, const Weight& w, int stride_t, int stride_hw, cons
+   const std::size_t m = std::size_t(in.n) * z * p * q;
+   const int k = w.k, c = in.c;
+   const bool wide = device_sms() >= 100;
++  const bool sm75 = device_cc_major() < 8;
+   auto run = [&]<int bm, int bn, int wm, int wn, int stages>() {
+     launch<format, Tile<format, Fp16Acc, bm, bn, bk, wm, wn, stages>>(x, w, stride_t, stride_hw, residual, y, out_moments, out_groups, stream);
+   };
+@@ -351,7 +368,10 @@ void dispatch(const Input& x, const Weight& w, int stride_t, int stride_hw, cons
+   }
+   if (m <= 2560) {
+     if (wide && format == Format::int8 && k >= 1024) return run.template operator()<64, 64, 32, 32, 4>();
+-    if (k >= 1024) return run.template operator()<128, 256, 64, 64, 3>();
++    if (k >= 1024) {
++      if (sm75) return run.template operator()<128, 128, 32, 64, 3>();
++      return run.template operator()<128, 256, 64, 64, 3>();
++    }
+     if (wide && format == Format::fp16) return run.template operator()<64, 256, 32, 64, 3>();
+     if (!wide && format == Format::int8) return run.template operator()<128, 128, 32, 64, 3>();
+     return run.template operator()<64, 128, 32, 64, 3>();
+@@ -361,6 +381,7 @@ void dispatch(const Input& x, const Weight& w, int stride_t, int stride_hw, cons
+       if (wide && format == Format::fp16) return run.template operator()<64, 256, 32, 64, 3>();
+       return run.template operator()<128, 128, 32, 64, 3>();
+     }
++    if (sm75) return run.template operator()<128, 128, 32, 64, 3>();
+     return run.template operator()<128, 256, 64, 64, 3>();
+   }
+   if (k <= 128) {
+@@ -373,8 +394,10 @@ void dispatch(const Input& x, const Weight& w, int stride_t, int stride_hw, cons
+       if (wide) return run.template operator()<128, 128, 64, 64, 3>();
+       return run.template operator()<64, 128, 32, 64, 3>();
+     }
+-    if ((m >= 1000000 && (!wide || format == Format::int8)) || (wide && m <= 70000 && format == Format::fp16))
++    if ((m >= 1000000 && (!wide || format == Format::int8)) || (wide && m <= 70000 && format == Format::fp16)) {
++      if (sm75) return run.template operator()<128, 128, 64, 64, 3>();
+       return run.template operator()<256, 128, 64, 64, 3>();
++    }
+     return run.template operator()<128, 128, 64, 64, 3>();
+   }
+   if (w.t == 1 && stride_hw == 1 && m > 100000 && c == 128) return run.template operator()<128, 128, 64, 64, 3>();
+@@ -386,6 +409,7 @@ void dispatch(const Input& x, const Weight& w, int stride_t, int stride_hw, cons
+     return run.template operator()<128, 128, 32, 64, 3>();
+   }
+   if (wide && format == Format::fp16 && c >= 256) return run.template operator()<64, 256, 32, 64, 3>();
++  if (sm75) return run.template operator()<128, 128, 32, 64, 3>();
+   run.template operator()<128, 256, 64, 64, 3>();
+ }
+ 
+diff --git a/native/src/kernels/linear/int4_common.cuh b/native/src/kernels/linear/int4_common.cuh
+index 58d0cee..1e6f161 100644
+--- a/native/src/kernels/linear/int4_common.cuh
++++ b/native/src/kernels/linear/int4_common.cuh
+@@ -286,17 +286,34 @@ __device__ __forceinline__ void load_inv_smooth(const __nv_bfloat16* __restrict_
+   }
+ }
+ 
++// sm_75 (Turing) compatibility: no cp.async, no bf16/int8/st4 large-shape MMA.
++#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800
++#define H3_SM75_EMUL 1
++#else
++#define H3_SM75_EMUL 0
++#endif
++
+ __device__ __forceinline__ void cp_async_cg_16(void* smem_ptr, const void* gmem_ptr, bool pred) {
++#if H3_SM75_EMUL
++  if (pred) *reinterpret_cast<uint4*>(smem_ptr) = *reinterpret_cast<const uint4*>(gmem_ptr);
++#else
+   const std::uint32_t smem_addr = static_cast<std::uint32_t>(__cvta_generic_to_shared(smem_ptr));
+   const int src_size = pred ? 16 : 0;
+   asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;\n" ::"r"(smem_addr), "l"(gmem_ptr), "r"(src_size));
++#endif
+ }
+ 
+-__device__ __forceinline__ void cp_async_commit() { asm volatile("cp.async.commit_group;\n"); }
++__device__ __forceinline__ void cp_async_commit() {
++#if !H3_SM75_EMUL
++  asm volatile("cp.async.commit_group;\n");
++#endif
++}
+ 
+ template <int N>
+ __device__ __forceinline__ void cp_async_wait() {
++#if !H3_SM75_EMUL
+   asm volatile("cp.async.wait_group %0;\n" ::"n"(N));
++#endif
+ }
+ 
+ __device__ __forceinline__ void ldmatrix_x2(std::uint32_t& r0, std::uint32_t& r1, const void* smem_ptr) {
+@@ -314,60 +331,111 @@ __device__ __forceinline__ void ldmatrix_x4(std::uint32_t& r0, std::uint32_t& r1
+                : "r"(addr));
+ }
+ 
++// sm_75 primitives: f16 m16n8k8 and s8 m8n8k16 are the widest Turing tensor-core shapes.
++__device__ __forceinline__ std::uint32_t bf16x2_to_f16x2(std::uint32_t v) {
++  float lo = __uint_as_float((v & 0xFFFFu) << 16);
++  float hi = __uint_as_float(v & 0xFFFF0000u);
++  // bf16 can hold magnitudes far beyond fp16; saturate instead of producing inf/NaN downstream.
++  lo = fminf(fmaxf(lo, -65504.f), 65504.f);
++  hi = fminf(fmaxf(hi, -65504.f), 65504.f);
++  const __half2 h = __floats2half2_rn(lo, hi);
++  return *reinterpret_cast<const std::uint32_t*>(&h);
++}
++
++__device__ __forceinline__ void mma_f16_m16n8k8(float& d0, float& d1, float& d2, float& d3,
++                                                std::uint32_t a0, std::uint32_t a1, std::uint32_t b0) {
++  asm volatile(
++      "mma.sync.aligned.m16n8k8.row.col.f32.f16.f16.f32 "
++      "{%0, %1, %2, %3}, {%4, %5}, {%6}, {%0, %1, %2, %3};\n"
++      : "+f"(d0), "+f"(d1), "+f"(d2), "+f"(d3)
++      : "r"(a0), "r"(a1), "r"(b0));
++}
++
++__device__ __forceinline__ void mma_s8_m8n8k16(std::int32_t& d0, std::int32_t& d1, std::uint32_t a,
++                                               std::uint32_t b) {
++  asm volatile(
++      "mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 "
++      "{%0, %1}, {%2}, {%3}, {%0, %1};\n"
++      : "+r"(d0), "+r"(d1)
++      : "r"(a), "r"(b));
++}
++
+ __device__ __forceinline__ void mma_s4_m16n8k64_zero(std::int32_t& d0, std::int32_t& d1, std::int32_t& d2,
+                                                             std::int32_t& d3, std::uint32_t a0, std::uint32_t a1,
+                                                             std::uint32_t a2, std::uint32_t a3, std::uint32_t b0,
+                                                             std::uint32_t b1) {
++#if H3_SM75_EMUL
++  (void)a0; (void)a1; (void)a2; (void)a3; (void)b0; (void)b1;
++  d0 = d1 = d2 = d3 = 0;
++  __trap();
++#else
+   const std::int32_t z = 0;
+   asm volatile(
+       "mma.sync.aligned.m16n8k64.row.col.satfinite.s32.s4.s4.s32 "
+       "{%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%10, %11, %12, %13};\n"
+       : "=r"(d0), "=r"(d1), "=r"(d2), "=r"(d3)
+       : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1), "r"(z), "r"(z), "r"(z), "r"(z));
++#endif
+ }
+ 
+ __device__ __forceinline__ void mma_s4_m16n8k64_acc(std::int32_t& d0, std::int32_t& d1, std::int32_t& d2,
+                                                            std::int32_t& d3, std::uint32_t a0, std::uint32_t a1,
+                                                            std::uint32_t a2, std::uint32_t a3, std::uint32_t b0,
+                                                            std::uint32_t b1) {
++#if H3_SM75_EMUL
++  (void)a0; (void)a1; (void)a2; (void)a3; (void)b0; (void)b1;
++  (void)d0; (void)d1; (void)d2; (void)d3;
++  __trap();
++#else
+   asm volatile(
+       "mma.sync.aligned.m16n8k64.row.col.satfinite.s32.s4.s4.s32 "
+       "{%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%0, %1, %2, %3};\n"
+       : "+r"(d0), "+r"(d1), "+r"(d2), "+r"(d3)
+       : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1));
++#endif
+ }
+ 
+ __device__ __forceinline__ void mma_bf16_m16n8k16(float& d0, float& d1, float& d2, float& d3,
+                                                          std::uint32_t a0, std::uint32_t a1, std::uint32_t a2,
+                                                          std::uint32_t a3, std::uint32_t b0, std::uint32_t b1) {
++#if H3_SM75_EMUL
++  // K=16 bf16 splits exactly into two K=8 f16 MMAs (same fragment lanes).
++  mma_f16_m16n8k8(d0, d1, d2, d3, bf16x2_to_f16x2(a0), bf16x2_to_f16x2(a1), bf16x2_to_f16x2(b0));
++  mma_f16_m16n8k8(d0, d1, d2, d3, bf16x2_to_f16x2(a2), bf16x2_to_f16x2(a3), bf16x2_to_f16x2(b1));
++#else
+   asm volatile(
+       "mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 "
+       "{%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%0, %1, %2, %3};\n"
+       : "+f"(d0), "+f"(d1), "+f"(d2), "+f"(d3)
+       : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1));
+-}
+-
+-__device__ __forceinline__ void mma_s8_m16n8k32_zero(std::int32_t& d0, std::int32_t& d1, std::int32_t& d2,
+-                                                     std::int32_t& d3, std::uint32_t a0, std::uint32_t a1,
+-                                                     std::uint32_t a2, std::uint32_t a3, std::uint32_t b0,
+-                                                     std::uint32_t b1) {
+-  const std::int32_t z = 0;
+-  asm volatile(
+-      "mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 "
+-      "{%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%10, %11, %12, %13};\n"
+-      : "=r"(d0), "=r"(d1), "=r"(d2), "=r"(d3)
+-      : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1), "r"(z), "r"(z), "r"(z), "r"(z));
++#endif
+ }
+ 
+ __device__ __forceinline__ void mma_s8_m16n8k32_acc(std::int32_t& d0, std::int32_t& d1, std::int32_t& d2,
+                                                     std::int32_t& d3, std::uint32_t a0, std::uint32_t a1,
+                                                     std::uint32_t a2, std::uint32_t a3, std::uint32_t b0,
+                                                     std::uint32_t b1) {
++#if H3_SM75_EMUL
++  // M16N8K32 s8 = 2 (M 8-halves) x 2 (K 16-halves) of M8N8K16; fragments map 1:1.
++  mma_s8_m8n8k16(d0, d1, a0, b0);
++  mma_s8_m8n8k16(d0, d1, a2, b1);
++  mma_s8_m8n8k16(d2, d3, a1, b0);
++  mma_s8_m8n8k16(d2, d3, a3, b1);
++#else
+   asm volatile(
+       "mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 "
+       "{%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%0, %1, %2, %3};\n"
+       : "+r"(d0), "+r"(d1), "+r"(d2), "+r"(d3)
+       : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1));
++#endif
++}
++
++__device__ __forceinline__ void mma_s8_m16n8k32_zero(std::int32_t& d0, std::int32_t& d1, std::int32_t& d2,
++                                                     std::int32_t& d3, std::uint32_t a0, std::uint32_t a1,
++                                                     std::uint32_t a2, std::uint32_t a3, std::uint32_t b0,
++                                                     std::uint32_t b1) {
++  d0 = d1 = d2 = d3 = 0;
++  mma_s8_m16n8k32_acc(d0, d1, d2, d3, a0, a1, a2, a3, b0, b1);
+ }
+ 
+ __device__ __forceinline__ void unpack_s4x8_to_s8x8(std::uint32_t w, std::uint32_t& out_lo, std::uint32_t& out_hi) {
+@@ -668,9 +736,13 @@ struct SmemMain {
+ };
+ 
+ __device__ __forceinline__ void cp_async_l2(void* smem_ptr, const void* gmem_ptr, bool pred) {
++#if H3_SM75_EMUL
++  if (pred) *reinterpret_cast<uint4*>(smem_ptr) = *reinterpret_cast<const uint4*>(gmem_ptr);
++#else
+   const std::uint32_t addr = static_cast<std::uint32_t>(__cvta_generic_to_shared(smem_ptr));
+   const int src_size = pred ? 16 : 0;
+   asm volatile("cp.async.cg.shared.global.L2::128B [%0], [%1], 16, %2;\n" ::"r"(addr), "l"(gmem_ptr), "r"(src_size));
++#endif
+ }
+ 
+ __device__ __forceinline__ float i32_div64(std::int32_t d) {
+diff --git a/native/src/kernels/linear/int8.cu b/native/src/kernels/linear/int8.cu
+index f4c49b6..f828300 100644
+--- a/native/src/kernels/linear/int8.cu
++++ b/native/src/kernels/linear/int8.cu
+@@ -948,7 +948,7 @@ struct DualSwiGLU {
+       std::int8_t, cutlass::layout::ColumnMajor, 16,
+       std::int32_t, cutlass::layout::RowMajor,
+       cutlass::arch::OpClassTensorOp, cutlass::arch::Sm80,
+-      Tile, WarpTile, Instruction, 3, cutlass::arch::OpMultiplyAddSaturate>;
++      Tile, WarpTile, Instruction, 2, cutlass::arch::OpMultiplyAddSaturate>;
+   using IteratorA = typename DefaultMma::IteratorA;
+   using IteratorB = typename DefaultMma::IteratorB;
+   using Mma = typename DefaultMma::ThreadblockMma;
+@@ -1118,6 +1118,139 @@ Coded quantize_norm(const Norm& norm, __nv_bfloat16* x, int begin, int rows, int
+   return out.view();
+ }
+ 
++namespace {
++
++// ---- sm_75 fallback: CUTLASS 3.x int8 GEMM needs sm_80 tensor-core shapes (m16n8k32).
++// A straightforward dp4a tiled GEMM keeps the VAE decoder usable on Turing.
++constexpr int kSm75BM = 32;
++constexpr int kSm75BN = 32;
++constexpr int kSm75BK = 32;
++
++__global__ void int8_multiply_sm75_kernel(const std::int8_t* __restrict__ xp, const float* __restrict__ xs,
++                                          const std::int8_t* __restrict__ wp, const float* __restrict__ ws,
++                                          const __nv_bfloat16* __restrict__ bias, __nv_bfloat16* __restrict__ y,
++                                          int m, int n, int k) {
++  __shared__ __align__(16) std::int8_t xs_s[kSm75BM][kSm75BK];
++  __shared__ __align__(16) std::int8_t ws_s[kSm75BN][kSm75BK];
++  const int tx = threadIdx.x & 15, ty = threadIdx.x >> 4;
++  const int row0 = blockIdx.y * kSm75BM, col0 = blockIdx.x * kSm75BN;
++  std::int32_t acc[2][2] = {{0, 0}, {0, 0}};
++  for (int kb = 0; kb < k; kb += kSm75BK) {
++    for (int i = threadIdx.x; i < kSm75BM * kSm75BK; i += blockDim.x) {
++      const int r = i / kSm75BK, c = i % kSm75BK;
++      const int gr = row0 + r;
++      xs_s[r][c] = gr < m ? xp[(std::size_t)gr * k + kb + c] : 0;
++    }
++    for (int i = threadIdx.x; i < kSm75BN * kSm75BK; i += blockDim.x) {
++      const int r = i / kSm75BK, c = i % kSm75BK;
++      const int gn = col0 + r;
++      ws_s[r][c] = gn < n ? wp[(std::size_t)gn * k + kb + c] : 0;
++    }
++    __syncthreads();
++#pragma unroll
++    for (int kk = 0; kk < kSm75BK; kk += 4) {
++#pragma unroll
++      for (int a = 0; a < 2; ++a) {
++        const int r = ty + a * 16;
++        const std::uint32_t xa = *reinterpret_cast<const std::uint32_t*>(&xs_s[r][kk]);
++#pragma unroll
++        for (int b = 0; b < 2; ++b) {
++          const int c = tx + b * 16;
++          const std::uint32_t wb = *reinterpret_cast<const std::uint32_t*>(&ws_s[c][kk]);
++          acc[a][b] += __dp4a(static_cast<int>(xa), static_cast<int>(wb), 0);
++        }
++      }
++    }
++    __syncthreads();
++  }
++#pragma unroll
++  for (int a = 0; a < 2; ++a) {
++    const int gr = row0 + ty + a * 16;
++    if (gr >= m) continue;
++#pragma unroll
++    for (int b = 0; b < 2; ++b) {
++      const int gn = col0 + tx + b * 16;
++      if (gn >= n) continue;
++      float v = (float)acc[a][b] * xs[gr] * ws[gn];
++      if (bias) v += __bfloat162float(bias[gn]);
++      y[(std::size_t)gr * n + gn] = __float2bfloat16(v);
++    }
++  }
++}
++
++bool sm75_int8_path() {
++  static int cached = -1;
++  if (cached < 0) {
++    int dev = 0;
++    cudaGetDevice(&dev);
++    cudaDeviceProp prop{};
++    cudaGetDeviceProperties(&prop, dev);
++    cached = (prop.major * 10 + prop.minor) < 80 ? 1 : 0;
++  }
++  return cached == 1;
++}
++
++// y = silu(gate) * up, where gate = X * W[0:h] + bias, up = X * W[h:2h] + bias.
++__global__ void int8_swiglu_sm75_kernel(const std::int8_t* __restrict__ xp, const float* __restrict__ xs,
++                                        const std::int8_t* __restrict__ wp, const float* __restrict__ ws,
++                                        const __nv_bfloat16* __restrict__ bias, __nv_bfloat16* __restrict__ y,
++                                        int m, int h, int k) {
++  __shared__ __align__(16) std::int8_t xs_s[kSm75BM][kSm75BK];
++  __shared__ __align__(16) std::int8_t wg_s[kSm75BN][kSm75BK];
++  __shared__ __align__(16) std::int8_t wu_s[kSm75BN][kSm75BK];
++  const int tx = threadIdx.x & 15, ty = threadIdx.x >> 4;
++  const int row0 = blockIdx.y * kSm75BM, col0 = blockIdx.x * kSm75BN;
++  std::int32_t ag[2][2] = {{0, 0}, {0, 0}}, au[2][2] = {{0, 0}, {0, 0}};
++  for (int kb = 0; kb < k; kb += kSm75BK) {
++    for (int i = threadIdx.x; i < kSm75BM * kSm75BK; i += blockDim.x) {
++      const int r = i / kSm75BK, c = i % kSm75BK;
++      const int gr = row0 + r;
++      xs_s[r][c] = gr < m ? xp[(std::size_t)gr * k + kb + c] : 0;
++    }
++    for (int i = threadIdx.x; i < kSm75BN * kSm75BK; i += blockDim.x) {
++      const int r = i / kSm75BK, c = i % kSm75BK;
++      const int gn = col0 + r;
++      wg_s[r][c] = gn < h ? wp[(std::size_t)gn * k + kb + c] : 0;
++      wu_s[r][c] = gn < h ? wp[(std::size_t)(h + gn) * k + kb + c] : 0;
++    }
++    __syncthreads();
++#pragma unroll
++    for (int kk = 0; kk < kSm75BK; kk += 4) {
++#pragma unroll
++      for (int a = 0; a < 2; ++a) {
++        const int r = ty + a * 16;
++        const std::uint32_t xa = *reinterpret_cast<const std::uint32_t*>(&xs_s[r][kk]);
++#pragma unroll
++        for (int b = 0; b < 2; ++b) {
++          const int c = tx + b * 16;
++          const std::uint32_t g = *reinterpret_cast<const std::uint32_t*>(&wg_s[c][kk]);
++          const std::uint32_t u = *reinterpret_cast<const std::uint32_t*>(&wu_s[c][kk]);
++          ag[a][b] += __dp4a(static_cast<int>(xa), static_cast<int>(g), 0);
++          au[a][b] += __dp4a(static_cast<int>(xa), static_cast<int>(u), 0);
++        }
++      }
++    }
++    __syncthreads();
++  }
++#pragma unroll
++  for (int a = 0; a < 2; ++a) {
++    const int gr = row0 + ty + a * 16;
++    if (gr >= m) continue;
++#pragma unroll
++    for (int b = 0; b < 2; ++b) {
++      const int gn = col0 + tx + b * 16;
++      if (gn >= h) continue;
++      const float bg = bias ? __bfloat162float(bias[gn]) : 0.f;
++      const float bu = bias ? __bfloat162float(bias[h + gn]) : 0.f;
++      const float g = (float)ag[a][b] * xs[gr] * ws[gn] + bg;
++      const float u = (float)au[a][b] * xs[gr] * ws[h + gn] + bu;
++      y[(std::size_t)gr * h + gn] = __float2bfloat16((g / (1.f + __expf(-g))) * u);
++    }
++  }
++}
++
++}  // namespace
++
+ template <int SwizzleN>
+ void launch_multiply(const Coded& x, const Weight& w, __nv_bfloat16* y, cudaStream_t stream) {
+   using G = Gemm<SwizzleN>;
+@@ -1136,6 +1269,14 @@ void launch_multiply(const Coded& x, const Weight& w, __nv_bfloat16* y, cudaStre
+ void multiply(const Coded& x, const Weight& w, __nv_bfloat16* y, cudaStream_t stream) {
+   if (x.cols != w.cols) throw std::runtime_error("int8 multiply: activations have " + std::to_string(x.cols) + " columns, the weight " + std::to_string(w.cols));
+   if (x.rows == 0) return;
++  if (sm75_int8_path()) {
++    const dim3 grid((w.rows + kSm75BN - 1) / kSm75BN, (x.rows + kSm75BM - 1) / kSm75BM);
++    int8_multiply_sm75_kernel<<<grid, 256, 0, stream>>>(
++        static_cast<const std::int8_t*>(x.codes), x.scale, static_cast<const std::int8_t*>(w.codes), w.scale,
++        reinterpret_cast<const __nv_bfloat16*>(w.bias), y, x.rows, w.rows, w.cols);
++    CUDA_CHECK(cudaGetLastError());
++    return;
++  }
+   // GPUs with < 32 MiB L2 use Swizzle<4> for tall M >= 8192 to avoid L2 thrash; bit-identical to Swizzle<8>.
+   if (device_l2_bytes() < (32ull << 20) && x.rows >= 8192) launch_multiply<4>(x, w, y, stream);
+   else launch_multiply<8>(x, w, y, stream);
+@@ -1171,6 +1312,14 @@ void multiply_swiglu(const Coded& x, const Weight& w, __nv_bfloat16* y, cudaStre
+   if (reinterpret_cast<std::uintptr_t>(y) % 16 != 0) throw std::invalid_argument("int8 multiply_swiglu: output must be 16-byte aligned");
+   if (x.rows == 0) return;
+   const int m = x.rows, h = w.rows / 2, k = w.cols;
++  if (sm75_int8_path()) {
++    const dim3 grid((h + kSm75BN - 1) / kSm75BN, (m + kSm75BM - 1) / kSm75BM);
++    int8_swiglu_sm75_kernel<<<grid, 256, 0, stream>>>(
++        static_cast<const std::int8_t*>(x.codes), x.scale, static_cast<const std::int8_t*>(w.codes), w.scale,
++        reinterpret_cast<const __nv_bfloat16*>(w.bias), y, m, h, k);
++    CUDA_CHECK(cudaGetLastError());
++    return;
++  }
+   constexpr std::size_t smem_bytes = sizeof(DualSwiGLU::SharedStorage);
+   kernels::configure_smem<dual_swiglu_kernel>(int(smem_bytes));
+   DualSwiGLU::Swizzle swizzle;
+diff --git a/native/src/nn/mlp.cpp b/native/src/nn/mlp.cpp
+index f836502..21a8bc5 100644
+--- a/native/src/nn/mlp.cpp
++++ b/native/src/nn/mlp.cpp
+@@ -106,7 +106,10 @@ void run_mlp(const Mlp& mlp, Ctx& c, detail::NormMode norm_mode, const RmsNorm<_
+         hooks.post_fc1_pre_act != nullptr && chunk_r0 < hooks.post_end && (chunk_r0 + n) > hooks.post_begin;
+     const bool chunk_post_fc2 =
+         hooks.post_fc2 != nullptr && chunk_r0 < hooks.post_end && (chunk_r0 + n) > hooks.post_begin;
+-    const bool use_fused_sq =
++    // sm_75 (Turing) has a 64 KB shared-memory cap and the fused SwiGLU+quant kernel needs 90.5 KB,
++    // so the MLP uses the unfused "multiply_swiglu -> quantize" path instead (59,648 B).
++    constexpr bool k_sm75_fused_sq_ok = false;
++    const bool use_fused_sq = k_sm75_fused_sq_ok &&
+         sq_capable && !chunk_post_fc1 && !chunk_post_fc2 && !c.tap.active() && (sq_256 || !fc2.has_branch());
+     const bool use_fused_swiglu =
+         use_fused_sq || (swiglu_shape_ok && (!fc1.has_branch() || nvfp4_br_swiglu) && !chunk_post_fc1);
+diff --git a/native/third_party/cutlass/include/cutlass/arch/mma_sm80.h b/native/third_party/cutlass/include/cutlass/arch/mma_sm80.h
+index 48536b9..75d14b5 100644
+--- a/native/third_party/cutlass/include/cutlass/arch/mma_sm80.h
++++ b/native/third_party/cutlass/include/cutlass/arch/mma_sm80.h
+@@ -323,11 +323,28 @@ struct Mma<
+ 
+ #else
+ 
++  // sm_75 fallback: split the K=16 half MMA into two K=8 half MMAs (Turing tensor cores).
++#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 750
++  uint32_t const *A = reinterpret_cast<uint32_t const *>(&a);
++  uint32_t const *B = reinterpret_cast<uint32_t const *>(&b);
++  uint32_t const *C = reinterpret_cast<uint32_t const *>(&c);
++  uint32_t *D = reinterpret_cast<uint32_t *>(&d);
++  uint32_t d0 = C[0], d1 = C[1];
++  asm volatile("mma.sync.aligned.m16n8k8.row.col.f16.f16.f16.f16 {%0,%1}, {%2,%3}, {%4}, {%0,%1};\n"
++      : "+r"(d0), "+r"(d1)
++      : "r"(A[0]), "r"(A[1]), "r"(B[0]));
++  asm volatile("mma.sync.aligned.m16n8k8.row.col.f16.f16.f16.f16 {%0,%1}, {%2,%3}, {%4}, {%0,%1};\n"
++      : "+r"(d0), "+r"(d1)
++      : "r"(A[2]), "r"(A[3]), "r"(B[1]));
++  D[0] = d0;
++  D[1] = d1;
++#else
+     CUTLASS_UNUSED(d);
+     CUTLASS_UNUSED(a);
+     CUTLASS_UNUSED(b);
+     CUTLASS_UNUSED(c);
+     CUTLASS_NOT_IMPLEMENTED();
++#endif
+ 
+ #endif
+   }
+@@ -455,6 +472,25 @@ struct Mma<
+         : "r"(A[0]), "r"(A[1]), "r"(A[2]), "r"(A[3]), "r"(B[0]), "r"(B[1]),
+           "f"(C[0]), "f"(C[1]), "f"(C[2]), "f"(C[3]));
+ 
++#else
++
++  // sm_75 fallback: split the K=16 half MMA into two K=8 half MMAs (Turing tensor cores).
++#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 750
++    uint32_t const *A = reinterpret_cast<uint32_t const *>(&a);
++    uint32_t const *B = reinterpret_cast<uint32_t const *>(&b);
++    float const *C = reinterpret_cast<float const *>(&c);
++    float *D = reinterpret_cast<float *>(&d);
++
++    float d0 = C[0], d1 = C[1], d2 = C[2], d3 = C[3];
++    asm volatile(
++        "mma.sync.aligned.m16n8k8.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5}, {%6}, {%0,%1,%2,%3};\n"
++        : "+f"(d0), "+f"(d1), "+f"(d2), "+f"(d3)
++        : "r"(A[0]), "r"(A[1]), "r"(B[0]));
++    asm volatile(
++        "mma.sync.aligned.m16n8k8.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5}, {%6}, {%0,%1,%2,%3};\n"
++        : "+f"(d0), "+f"(d1), "+f"(d2), "+f"(d3)
++        : "r"(A[2]), "r"(A[3]), "r"(B[1]));
++    D[0] = d0; D[1] = d1; D[2] = d2; D[3] = d3;
+ #else
+ 
+     CUTLASS_UNUSED(d);
+@@ -463,6 +499,8 @@ struct Mma<
+     CUTLASS_UNUSED(c);
+     CUTLASS_NOT_IMPLEMENTED();
+ 
++#endif
++
+ #endif
+   }
+ };

@@ -1,0 +1,3 @@
+# sm_75 (Turing) preset: Spark sparse attention needs sm_89 shared-memory capacity (64KB cap here).
+spark=off
+spark-warmup=0
