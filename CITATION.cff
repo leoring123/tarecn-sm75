@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+title: "TARE-CN sm75: Reproducible FL2VA Video Generation on Legacy Turing GPUs"
+message: "If you use this software, please cite the JOSS paper and the archived release DOI."
+type: software
+authors:
+  - family-names: "Your Surname"
+    given-names: "Your Given Name"
+    orcid: "https://orcid.org/0000-0000-0000-0000"
+    affiliation: "Independent Researcher"
+repository-code: "https://github.com/YOUR_GITHUB_USERNAME/tarecn-sm75"
+license: MIT
+version: "0.1.0"
+date-released: "2026-12-09"
+keywords:
+  - video generation
+  - diffusion models
+  - CUDA
+  - Turing
+  - quantization

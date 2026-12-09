@@ -1,0 +1,19 @@
+# Changelog
+
+All notable changes to this project are documented here.
+
+## [0.1.0] - 2026-12-09
+
+### Added
+
+- sm_75 porting patch for `tela` (commit `d9255cd`): half `m16n8k16` splitting,
+  int8 `m16n8k32` splitting, synchronous `cp.async` fallbacks, dp4a INT8
+  GEMM/SwiGLU kernels, non-fused SwiGLU, and shared-memory-aware convolution
+  tile selection.
+- `tarecn` Python package: project schema, planner, mock/CLI backends, job
+  queue, state store, and ffmpeg stitching.
+- `experiments/sm75/fl2va_backend.py`: H3 canvas/frame snapping, overwrite-safe
+  outputs, text/dialogue prompt assembly, and engine invocation.
+- 34-shot example project with first-frame assets.
+- Portable pytest suite (22 tests) and GitHub Actions CI.
+- JOSS manuscript, bibliography, figures, and reproducibility documentation.
