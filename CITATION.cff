@@ -12,7 +12,7 @@ authors:
     affiliation: "Hunan College for Preschool Education, Changde, Hunan, China"
 repository-code: "https://github.com/leoring123/tarecn-sm75"
 license: MIT
-version: "0.1.5"
+version: "0.1.6"
 date-released: "2026-12-09"
 keywords:
   - video generation

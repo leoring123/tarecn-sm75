@@ -8,7 +8,8 @@ MiniMax-H3 FL2VA model on a single 8 GB RTX 2060 SUPER by combining capability-a
 kernel lowering with weighted streaming.
 
 This repository is the software artifact accompanying the JOSS submission
-`paper/paper.md`. It does **not** ship model weights or generated videos.
+`paper/paper.md`. It does **not** ship model weights. The only generated
+artifacts are the two EP01 preview videos in `media/`.
 
 ## What is inside
 
@@ -19,6 +20,7 @@ This repository is the software artifact accompanying the JOSS submission
 | `patches/tela-sm75.patch` | 10-file patch enabling sm_75 (MMA splitting, dp4a int8 kernels, smem-aware convolution tiles, saturating bf16→f16) |
 | `examples/` | 34-shot EP01 project and generator |
 | `assets/ep01/` | 34 first-frame images used by the example project |
+| `media/` | 2 generated EP01 preview videos (9-shot v10 + 3-shot v11 pilot) on the reference sm_75 GPU |
 | `paper/` | JOSS `paper.md`, bibliography and figures |
 
 ## Requirements
@@ -61,6 +63,15 @@ On the reference RTX 2060 SUPER, 11 production shots (73–107 frames at 480×86
 took 4,653 s in total (mean 423 s/shot, 118.9 s per output second). DiT sampling
 accounts for 61.3%, VAE decoding for 33.7%, and text/first-frame encoding for 3.8%.
 See [docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md).
+
+## Generated videos
+
+Two preview MP4s from the first sm_75 production run live under
+[`media/`](media/README.md): a 9-shot v10 preview of the EP01 short-drama
+and a 3-shot v11 pilot (post prompt-cleanup). Both are 480×864 @ 24 fps,
+concatenated from single-shot outputs produced by `python -m tarecn
+render --plan output/plans/ep01_v10.json --backend cli` on a 8 GB RTX 2060
+SUPER with the patched `tela` engine.
 
 ## Design notes
 

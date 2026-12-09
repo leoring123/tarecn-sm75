@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented here.
 
+## [0.1.6] - 2026-12-09
+
+### Added
+
+- `media/` directory with two generated EP01 preview videos (9-shot v10
+  preview + 3-shot v11 pilot, 480×864 @ 24 fps) rendered on the reference
+  RTX 2060 SUPER through the sm_75 `tela` port.
+- `media/README.md` documenting how the videos were produced and how to
+  reproduce them.
+- `README.md` now references `media/` instead of stating that no videos
+  are shipped.
+
 ## [0.1.5] - 2026-12-09
 
 ### Changed
