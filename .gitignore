@@ -13,3 +13,6 @@ cache/
 logs/
 *.mp4
 *.log
+
+# local ssh known-hosts artifacts
+*kh_github*
